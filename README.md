@@ -8,7 +8,7 @@ Most of them run with [Bun](https://bun.sh). Run `bun install` once for the depe
 
 | Script | What it does |
 | --- | --- |
-| `voice-type.ts` | Records the mic, transcribes it with OpenAI Whisper and pastes the text into the focused window |
+| `voice-type.ts` | Records the mic, transcribes it with OpenAI and pastes the text into the focused window |
 | `vim-signal.ts` | Opens a file (at a line and column) in the Neovim running in the focused wezterm pane |
 | `open-in-vim.ts` | Small HTTP server so the browser's "open in editor" links open in Neovim |
 | `markdown.ts` | Live preview of a Markdown file in the browser |
@@ -19,4 +19,4 @@ Most of them run with [Bun](https://bun.sh). Run `bun install` once for the depe
 | `worktree.sh` | Lists, adds and removes git worktrees; new ones get symlinks to untracked files like `node_modules` and `.env`, and an optional `.worktree-config` at the repo root picks which files to link and which commands to run (`worktree.sh help`) |
 
 `keyboard.ts`, `InputField.ts`, `screen.ts`, `icons2.ts` and `shell.ts` are helpers the other
-scripts import.
+scripts import. `voice-type/` holds the modules of `voice-type.ts`.
