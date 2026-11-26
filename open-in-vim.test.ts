@@ -73,9 +73,12 @@ beforeAll(async () => {
   );
 }, 15_000);
 
-afterAll(() => {
+afterAll(async () => {
   server?.kill();
   nvim?.kill();
+  // Neovim removes its socket as it ends: removing the directory meanwhile
+  // fails on it, and leaves the directory behind.
+  await Promise.all([server?.exited, nvim?.exited]);
   rmSync(dir, { recursive: true, force: true });
 });
 

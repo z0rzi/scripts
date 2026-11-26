@@ -6,4 +6,4 @@ else
     path="."
 fi
 
-bash -c "rg $path --files || find $path -type f" | datesort.ts
+{ rg --files -- "$path" || find "$path" -type f; } | datesort.ts

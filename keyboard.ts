@@ -86,17 +86,98 @@ export type Key = Modifiers & {
   key: string;
 };
 
-function buffToCode(buff: Buffer): string {
+/**
+ * True for a key named by a word ("backspace", "left", "f5"...), false for a
+ * key holding one character, however many UTF-16 units it takes ("é", "😀").
+ */
+export function isNamedKey(key: string): boolean {
+  return [...key].length > 1;
+}
+
+/**
+ * The packet as the code points it holds, read as UTF-8, joined by "-":
+ * "27-91-65" for the up arrow, "233" for "é" (bytes C3 A9). Below 128, a code
+ * point is the byte itself. Bytes that are not UTF-8 are left out, so that no
+ * replacement character gets typed.
+ */
+function toKeyCode(packet: Uint8Array): string {
+  const text = new TextDecoder().decode(packet);
   const res = [] as string[];
-  let num = 0;
-  while (true) {
-    try {
-      res.push(String(buff.readIntBE(num, 1)));
-    } catch (err) {
-      return res.join("-");
-    }
-    num++;
+  for (const cara of text) {
+    if (cara !== "\uFFFD") res.push(String(cara.codePointAt(0)));
   }
+  return res.join("-");
+}
+
+/**
+ * The keys held by one packet of raw bytes read from the terminal: one key for
+ * an escape sequence (arrow, function key, modified key), else one per
+ * character.
+ */
+export function decodeKeys(data: Uint8Array): Key[] {
+  let keyCode = toKeyCode(data);
+  if (!keyCode) return [];
+  const mods: Modifiers = { shift: false, ctrl: false, alt: false };
+
+  for (let i = 0; i < MODIFIDERS.length; i++) {
+    const modifier = MODIFIDERS[i];
+    if (modifier.rx.test(keyCode)) {
+      Object.assign(mods, modifier.mod(keyCode));
+      keyCode = keyCode.replace(modifier.rx, modifier.replacement);
+    }
+  }
+
+  // Direct object lookup for exact matches
+  if (KEYCODES.hasOwnProperty(keyCode)) {
+    const key = KEYCODES[keyCode];
+    if (typeof key === "string") {
+      return [{ ...mods, key }];
+    } else {
+      return [{ ...mods, ...key }];
+    }
+  }
+
+  if (keyCode.indexOf("-") === -1) {
+    // Handle single keycode case directly without splitting
+    return [handleSingleKeyCode(keyCode, mods)];
+  } else {
+    // Handle multiple keycodes
+    const keyCodes = keyCode.split("-");
+    const keys: Key[] = new Array(keyCodes.length);
+
+    for (let i = 0; i < keyCodes.length; i++) {
+      keys[i] = handleSingleKeyCode(keyCodes[i], { ...mods });
+    }
+
+    return keys;
+  }
+}
+
+function handleSingleKeyCode(keyCode: string, mods: Modifiers): Key {
+  // Normal printable characters
+  let cara = String.fromCodePoint(Number(keyCode));
+
+  // Use RegExp.prototype.test instead of regex matching when possible
+  if (/^[^\x00-\x1F\x80-\x9F]+$/.test(cara)) {
+    if (cara >= "A" && cara <= "Z") {
+      // Faster than regex for A-Z
+      mods.shift = true;
+      cara = cara.toLowerCase();
+    }
+    return { ...mods, key: cara };
+  }
+
+  const keyCodeNum = Number(keyCode);
+  if (keyCodeNum) {
+    cara = String.fromCharCode(keyCodeNum + 96);
+    if (cara >= "a" && cara <= "z") {
+      // Faster than regex for a-z
+      mods.ctrl = true;
+      return { ...mods, key: cara };
+    }
+  }
+
+  return { ...mods, key: keyCode };
 }
 
 export type KbSubscription = {
@@ -107,7 +188,8 @@ export type KbSubscription = {
 export class Keyboard {
   static _instance: null | Keyboard = null;
   listening = false;
-  callback: null | ((k: Key) => unknown) = null;
+  /** A manual keyboard never reads stdin: its keys come from `press`. */
+  private isManual = false;
   subscriptions: {
     fn: (k: Key) => unknown;
     id: number;
@@ -119,6 +201,26 @@ export class Keyboard {
   }
 
   /**
+   * A keyboard that never touches stdin: keys are sent with `press`.
+   * It lets a test drive whatever subscribes to it.
+   */
+  static manual(): Keyboard {
+    const kb = new Keyboard();
+    kb.isManual = true;
+    return kb;
+  }
+
+  /**
+   * Gives a key to the current subscriber (the last one who subscribed), as
+   * if it had been typed. Returns what the subscriber returned, so a caller
+   * can wait for an async handler.
+   */
+  press(key: Key): unknown {
+    const sub = this.subscriptions[this.subscriptions.length - 1];
+    return sub?.fn(key);
+  }
+
+  /**
    * Returns an array of all the received keys.
    * Most of the time, it will be just one key, but if the user mashes keys,
    * some keys might be received in the same packet, in which case, this function
@@ -127,7 +229,7 @@ export class Keyboard {
   private async getOneKey(): Promise<Key[] | null> {
     if (!this.listening) return Promise.resolve(null);
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<Key[]>((resolve, reject) => {
       const handleData = (data: Buffer) => {
         // Remove event listener to prevent memory leaks
         process.stdin.removeListener("data", handleData);
@@ -142,73 +244,15 @@ export class Keyboard {
           process.exit(1);
         }
 
-        resolve(buffToCode(data));
+        try {
+          resolve(decodeKeys(data));
+        } catch (err) {
+          reject(err);
+        }
       };
 
       process.stdin.once("data", handleData);
-    }).then((keyCode) => {
-      const mods: Modifiers = { shift: false, ctrl: false, alt: false };
-
-      for (let i = 0; i < MODIFIDERS.length; i++) {
-        const modifier = MODIFIDERS[i];
-        if (modifier.rx.test(keyCode)) {
-          Object.assign(mods, modifier.mod(keyCode));
-          keyCode = keyCode.replace(modifier.rx, modifier.replacement);
-        }
-      }
-
-      // Direct object lookup for exact matches
-      if (KEYCODES.hasOwnProperty(keyCode)) {
-        const key = KEYCODES[keyCode];
-        if (typeof key === "string") {
-          return [{ ...mods, key }];
-        } else {
-          return [{ ...mods, ...key }];
-        }
-      }
-
-      if (keyCode.indexOf("-") === -1) {
-        // Handle single keycode case directly without splitting
-        return [this.handleSingleKeyCode(keyCode, mods)];
-      } else {
-        // Handle multiple keycodes
-        const keyCodes = keyCode.split("-");
-        const keys: Key[] = new Array(keyCodes.length);
-
-        for (let i = 0; i < keyCodes.length; i++) {
-          keys[i] = this.handleSingleKeyCode(keyCodes[i], { ...mods });
-        }
-
-        return keys;
-      }
     });
-  }
-
-  private handleSingleKeyCode(keyCode: string, mods: Modifiers): Key {
-    // Normal printable characters
-    let cara = String.fromCharCode(Number(keyCode));
-
-    // Use RegExp.prototype.test instead of regex matching when possible
-    if (/^[^\x00-\x1F\x80-\x9F]+$/.test(cara)) {
-      if (cara >= "A" && cara <= "Z") {
-        // Faster than regex for A-Z
-        mods.shift = true;
-        cara = cara.toLowerCase();
-      }
-      return { ...mods, key: cara };
-    }
-
-    const keyCodeNum = Number(keyCode);
-    if (keyCodeNum) {
-      cara = String.fromCharCode(keyCodeNum + 96);
-      if (cara >= "a" && cara <= "z") {
-        // Faster than regex for a-z
-        mods.ctrl = true;
-        return { ...mods, key: cara };
-      }
-    }
-
-    return { ...mods, key: keyCode };
   }
 
   generateUnusedId(): number {
@@ -223,6 +267,7 @@ export class Keyboard {
    * To start receiving keys again after you called `stopListening`.
    */
   async startListening() {
+    if (this.isManual) return;
     if (!this.subscriptions.length) return;
 
     this.listening = true;
@@ -253,8 +298,7 @@ export class Keyboard {
             break;
           }
 
-          for (const key of keys)
-            this.subscriptions[this.subscriptions.length - 1].fn(key);
+          for (const key of keys) this.press(key);
         } catch (err) {
           break;
         }
@@ -303,20 +347,11 @@ export class Keyboard {
   }
 
   /**
-   * @deprecated Use `subscribe` instead.
-   */
-  async onKeyPress(cb: (k: Key) => unknown): Promise<void> {
-    this.subscriptions.push({ id: this.generateUnusedId(), fn: cb });
-
-    if (this.listening) return;
-    await this.startListening();
-  }
-
-  /**
    * To stop receiving keys.
    */
   stopListening(): void {
     this.listening = false;
+    if (this.isManual) return;
 
     process.stdin.setRawMode(false);
     process.stdin.pause();
