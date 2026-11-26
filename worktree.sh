@@ -3,8 +3,15 @@
 set -uo pipefail
 
 # Fichiers/dossiers non suivis par git que l'on relie (lien symbolique) du
-# worktree d'origine vers le nouveau worktree.
-LINK_NAMES=("node_modules" "CLAUDE.md" ".env" "docs" "inputs-outputs" "compteurs_data" "documentation" ".claude" "GLOSSARY.md" "GLOSSARY-MAP.md" ".scratch")
+# worktree d'origine vers le nouveau worktree. Remplacée par la section [link]
+# du .worktree-config du dépôt s'il en a une.
+LINK_NAMES=("node_modules" ".env")
+
+# Fichier de configuration par dépôt, à la racine du worktree.
+CONFIG_NAME=".worktree-config"
+
+# Commandes à lancer dans un nouveau worktree (section [run] de la config).
+RUN_CMDS=()
 
 usage() {
     cat <<'EOF'
@@ -21,6 +28,20 @@ USAGE:
                                          -d  la supprime (refusé si non mergée)
                                          -D  la supprime même si non mergée
                                          sans option : demande (si terminal)
+
+CONFIGURATION (.worktree-config à la racine du dépôt, optionnel) :
+    [link]          Fichiers/dossiers non suivis à relier (lien symbolique)
+    node_modules    vers le nouveau worktree. Remplace la liste par défaut
+                    (node_modules, .env).
+    .env            Sans '/' : ce nom, à n'importe quelle profondeur (<= 4).
+    apps/*/.env     Avec '/' : chemin depuis la racine (globs acceptés).
+
+    [run]           Commandes lancées (bash) dans le nouveau worktree, dans
+    pnpm install    l'ordre, après les liens ; arrêt à la première en échec.
+                    Variables : $WORKTREE_SOURCE, $WORKTREE_BRANCH.
+
+    Lignes vides et commençant par '#' ignorées. Lu dans le worktree courant,
+    sinon dans le worktree principal ; relié lui-même s'il n'est pas suivi.
 EOF
 }
 
@@ -41,20 +62,80 @@ wt_entries() {
     '
 }
 
-# Liste (en chemins absolus) les fichiers/dossiers portant un des LINK_NAMES.
-# On ne descend pas dans .git ni dans une correspondance déjà trouvée.
-find_candidates() {
-    local root="$1" name
-    local -a expr=()
+# Retire les espaces en début et fin de chaîne.
+trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
 
-    for name in "${LINK_NAMES[@]}"; do
-        [ "${#expr[@]}" -gt 0 ] && expr+=(-o)
-        expr+=(-name "$name")
+# Charge le .worktree-config du premier dossier donné qui en contient un :
+# la section [link] remplace LINK_NAMES, la section [run] remplit RUN_CMDS.
+load_config() {
+    local dir file="" line n=0 section="" has_link=0
+    local -a links=()
+
+    for dir in "$@"; do
+        [ -n "$dir" ] && [ -f "$dir/$CONFIG_NAME" ] && { file="$dir/$CONFIG_NAME"; break; }
+    done
+    [ -n "$file" ] || return 0
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        line=$(trim "${line%$'\r'}")
+        case "$line" in
+            ""|"#"*) continue ;;
+            "[link]") section=link; has_link=1; continue ;;
+            "[run]")  section=run; continue ;;
+            "["*"]")  die "$file:$n: unknown section '$line'" ;;
+        esac
+        case "$section" in
+            link)
+                case "/$line/" in
+                    */../*) die "$file:$n: '..' not allowed in '$line'" ;;
+                esac
+                links+=("$line")
+                ;;
+            run) RUN_CMDS+=("$line") ;;
+            *)   die "$file:$n: line outside a [link] or [run] section" ;;
+        esac
+    done < "$file"
+
+    [ "$has_link" -eq 1 ] && LINK_NAMES=("${links[@]}")
+    return 0
+}
+
+# Liste (en chemins absolus) les fichiers/dossiers désignés par LINK_NAMES,
+# plus le .worktree-config de la racine. Un nom sans '/' est cherché à toute
+# profondeur (on ne descend pas dans .git ni dans une correspondance déjà
+# trouvée) ; un nom avec '/' est un chemin (glob) depuis la racine.
+find_candidates() {
+    local root="$1" entry match
+    local -a expr=() paths=()
+
+    for entry in "${LINK_NAMES[@]}" "/$CONFIG_NAME"; do
+        entry="${entry%/}"
+        case "$entry" in
+            "") ;;
+            */*) paths+=("${entry#/}") ;;
+            *)
+                [ "${#expr[@]}" -gt 0 ] && expr+=(-o)
+                expr+=(-name "$entry")
+                ;;
+        esac
     done
 
-    find "$root" -mindepth 1 -maxdepth 4 \
-        -name .git -prune -o \
-        \( "${expr[@]}" \) -print -prune 2>/dev/null
+    if [ "${#expr[@]}" -gt 0 ]; then
+        find "$root" -mindepth 1 -maxdepth 4 \
+            -name .git -prune -o \
+            \( "${expr[@]}" \) -print -prune 2>/dev/null
+    fi
+
+    for entry in "${paths[@]}"; do
+        while IFS= read -r match; do
+            [ -n "$match" ] && printf '%s/%s\n' "$root" "$match"
+        done < <(cd "$root" && compgen -G "$entry")
+    done
 }
 
 # Vrai si le chemin (relatif à $root) n'est suivi par aucun commit.
@@ -103,6 +184,18 @@ link_extras() {
     done < <(find_candidates "$src")
 }
 
+# Lance les commandes RUN_CMDS dans le nouveau worktree.
+run_setup() {
+    local src="$1" dest="$2" branch="$3" cmd
+
+    for cmd in "${RUN_CMDS[@]}"; do
+        echo "running: $cmd"
+        if ! (cd "$dest" && WORKTREE_SOURCE="$src" WORKTREE_BRANCH="$branch" bash -c "$cmd"); then
+            die "command failed: $cmd (worktree kept at $dest)"
+        fi
+    done
+}
+
 # Nom de branche utilisable dans un nom de dossier : tout caractère hors
 # [A-Za-z0-9._-] devient '-', tirets consécutifs fusionnés, extrémités nettoyées.
 normalize_branch() {
@@ -142,6 +235,7 @@ cmd_add() {
     fi
 
     src=$(git rev-parse --show-toplevel) || exit 1
+    load_config "$src" "$(main_worktree)"
 
     mkdir -p "$(dirname "$path")" || exit 1
     if [ -n "$start" ]; then
@@ -153,6 +247,7 @@ cmd_add() {
 
     dest=$(cd "$path" && pwd) || exit 1
     link_extras "$src" "$dest"
+    run_setup "$src" "$dest" "$branch"
 }
 
 # Vrai si le chemin est un lien symbolique, ou un dossier ne contenant que des
@@ -224,6 +319,7 @@ cmd_remove() {
     [ "$found" = "$(git rev-parse --show-toplevel)" ] \
         && die "refusing to remove the current worktree"
 
+    load_config "$found" "$(main_worktree)"
     check_clean "$found"
     remove_links "$found"
 
