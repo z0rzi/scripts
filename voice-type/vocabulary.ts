@@ -6,7 +6,10 @@ import fs from "fs";
 import path from "path";
 
 const FILE_NAME = ".voice-vocab";
-const INSTRUCTION = "Dictée en français, avec des termes techniques souvent en anglais.";
+// Neutral about the language: a prompt that names one makes the model translate
+// into it.
+const INSTRUCTION =
+  "Transcribe verbatim, in the language actually spoken: French, English, or both mixed in one sentence. Never translate.";
 
 /**
  * The instruction, then the project's terms (from vocabulary()), then the text
@@ -14,8 +17,8 @@ const INSTRUCTION = "Dictée en français, avec des termes techniques souvent en
  */
 export function transcriptionPrompt(terms: string[], previousText = ""): string {
   let prompt = INSTRUCTION;
-  if (terms.length) prompt += ` Vocabulaire : ${terms.join(", ")}`;
-  if (previousText) prompt += ` Texte qui précède : « ${previousText} »`;
+  if (terms.length) prompt += ` Vocabulary: ${terms.join(", ")}`;
+  if (previousText) prompt += ` Preceding text: "${previousText}"`;
   return prompt;
 }
 

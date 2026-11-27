@@ -30,7 +30,8 @@ const client = join(home, "clients", "edf");
 const project = join(client, "acdc");
 const subfolder = join(project, "front");
 const homeLayer = join(home, ".config", "voice-type", "vocab");
-const INSTRUCTION = "Dictée en français, avec des termes techniques souvent en anglais.";
+const INSTRUCTION =
+  "Transcribe verbatim, in the language actually spoken: French, English, or both mixed in one sentence. Never translate.";
 // A tmux server per test: a killed server takes a moment to go away.
 let tmuxServers = 0;
 let tmux: string[] = [];
@@ -313,7 +314,7 @@ test("the prompt lists the vocabulary from the project up to HOME, then the home
   writeVocab(join(home, ".voice-vocab"), "worktree\nEDF\n");
   writeVocab(homeLayer, "Claude\ntmux\nworktree\n");
   expect(await promptOfDictationIn(project)).toBe(
-    `${INSTRUCTION} Vocabulaire : courbo, courbothèque, EDF, RTE, worktree, Claude, tmux`,
+    `${INSTRUCTION} Vocabulary: courbo, courbothèque, EDF, RTE, worktree, Claude, tmux`,
   );
 });
 
@@ -321,7 +322,7 @@ test("comments, blank lines and missing files do not reach the prompt", async ()
   // No .voice-vocab in the client folder nor in HOME.
   writeVocab(join(project, ".voice-vocab"), "# ACDC words\n\ncourbo   # a curve\n  \n   # indented comment\nC#\n\n");
   writeVocab(homeLayer, "#tools\nClaude\n");
-  expect(await promptOfDictationIn(project)).toBe(`${INSTRUCTION} Vocabulaire : courbo, C#, Claude`);
+  expect(await promptOfDictationIn(project)).toBe(`${INSTRUCTION} Vocabulary: courbo, C#, Claude`);
 });
 
 test("with no vocabulary file at all, the prompt is the instruction alone", async () => {
@@ -331,7 +332,7 @@ test("with no vocabulary file at all, the prompt is the instruction alone", asyn
 test("from a terminal, the project is the working directory: a subfolder's vocabulary comes first", async () => {
   writeVocab(join(subfolder, ".voice-vocab"), "Vue\n");
   writeVocab(join(project, ".voice-vocab"), "courbo\nVue\n");
-  expect(await promptOfDictationIn(subfolder)).toBe(`${INSTRUCTION} Vocabulaire : Vue, courbo`);
+  expect(await promptOfDictationIn(subfolder)).toBe(`${INSTRUCTION} Vocabulary: Vue, courbo`);
 });
 
 test("file mode uses the vocabulary of the working directory", async () => {
@@ -347,7 +348,7 @@ test("file mode uses the vocabulary of the working directory", async () => {
 
   expect(await run.exited).toBe(0);
   expect(received).toHaveLength(1);
-  expect(received[0].prompt).toBe(`${INSTRUCTION} Vocabulaire : courbo, Claude`);
+  expect(received[0].prompt).toBe(`${INSTRUCTION} Vocabulary: courbo, Claude`);
 });
 
 test("another letter neither stops the recording nor inserts anything", async () => {
@@ -422,9 +423,9 @@ test("each piece's prompt holds the previous piece's text; the first holds none"
   replies = [{ text: "Regarde le fichier." }, { text: "Et dis-moi." }, { text: "Merci." }];
   await dictate("talk", "s", "talk", "s", "talk");
   expect(received.map((r) => r.prompt)).toEqual([
-    `${INSTRUCTION} Vocabulaire : courbo`,
-    `${INSTRUCTION} Vocabulaire : courbo Texte qui précède : « Regarde le fichier. »`,
-    `${INSTRUCTION} Vocabulaire : courbo Texte qui précède : « Et dis-moi. »`,
+    `${INSTRUCTION} Vocabulary: courbo`,
+    `${INSTRUCTION} Vocabulary: courbo Preceding text: "Regarde le fichier."`,
+    `${INSTRUCTION} Vocabulary: courbo Preceding text: "Et dis-moi."`,
   ]);
 });
 
