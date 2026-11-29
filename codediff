@@ -17,10 +17,53 @@ function is_commit_hash {
     [ $? -eq 0 ] && echo 1
 }
 
-if [ -d "$1" ] && [ -d "$2" ]; then
+# When the right side of a dir diff is the working tree, git fills it with
+# symlinks to the tracked files, and leaves the untracked ones out of the diff:
+# links them in too, so they show as new. git's temp dir goes away with them.
+function link_untracked_files {
+    local remote="$1"
+    local link=`find "$remote" -type l -print -quit`
+    [ "$link" ] || return
+
+    # The link is <remote>/<path>, its target <worktree>/<path>
+    local relative=${link#"$remote"}
+    relative=${relative#/}
+    local target=`readlink "$link"`
+    local worktree=${target%"/$relative"}
+    [ -d "$worktree" ] || return
+
+    # Within the path codediff was asked to diff, if any
+    git -C "$worktree" ls-files -z --others --exclude-standard -- "${CODEDIFF_PATH:-$worktree}" |
+        while IFS= read -r -d '' file; do
+            [ -e "$remote/$file" ] && continue
+            mkdir -p "$(dirname "$remote/$file")"
+            ln -s "$worktree/$file" "$remote/$file"
+        done
+}
+
+# git difftool says nothing on an empty diff
+function difftool_or_say_nothing {
+    if git diff --quiet "$@"; then
+        echo "No differences: git diff $*"
+        return
+    fi
+    git difftool --dir-diff "$@"
+}
+
+if [ $# -eq 0 ]; then
+    # On its own: the branch's work so far, committed or not, against the
+    # main branch (main, or else master)
+    main_branch=main
+    git rev-parse --verify --quiet main > /dev/null || main_branch=master
+    base=`git merge-base HEAD $main_branch` || exit 1
+    export CODEDIFF_PATH=`realpath .`
+    difftool_or_say_nothing $base -- .
+elif [ -d "$1" ] && [ -d "$2" ]; then
     # Opening folders
     local=$1
     remote=$2
+
+    link_untracked_files "$remote"
 
     export EDITOR="$dir/codediff"
     export LEFT_PATH=`realpath $local`
@@ -38,9 +81,13 @@ elif [ -f "$1" ] && [ -f "$2" ]; then
     esac
 elif [ "`is_commit_hash $1`" ]; then
     if [ "`is_commit_hash $2`" ]; then
-        git difftool --dir-diff $1 $2
+        difftool_or_say_nothing $1 $2
+    elif [ -e "$2" ]; then
+        # A commit and a path: the commit against the working tree, there
+        export CODEDIFF_PATH=`realpath "$2"`
+        difftool_or_say_nothing $1 -- "$2"
     else
-        git difftool --dir-diff $1^ $1
+        difftool_or_say_nothing $1^ $1
     fi
 else
     if [ ! -f "$1" ] && [ ! -d "$1" ]; then
@@ -76,15 +123,23 @@ else
                 ;;
         esac
     else
-        cd ${real_file%/*}
+        # A directory is looked up from itself, a file from its directory
+        if [ -d "$real_file" ]; then
+            cd "$real_file"
+        else
+            cd "${real_file%/*}"
+        fi
         git_root=`git rev-parse --show-toplevel 2> /dev/null`
 
         if [ "$git_root" ]; then
             # We are in a git directory
-            cd $git_root
+            cd "$git_root"
             relative_file=`realpath --relative-to="$git_root" "$real_file"`
             if [ -d "$relative_file" ]; then
-                git difftool --dir-diff HEAD:"$relative_file" "$relative_file"
+                # HEAD:dir would be a tree rooted at dir, compared with paths
+                # under dir/: a pathspec keeps both sides rooted at the repo
+                export CODEDIFF_PATH="$real_file"
+                difftool_or_say_nothing HEAD -- "$relative_file"
             elif [ -f "$relative_file" ]; then
                 git difftool  HEAD:"$relative_file" "$relative_file"
             fi
