@@ -118,6 +118,24 @@ pre.mermaid {
     justify-content: center;
     background: transparent;
 }
+blockquote {
+    margin-left: 0;
+    margin-right: 0;
+    padding: 0.1em 1em;
+    border-left: 3px solid #ccc;
+    color: #555;
+}
+table {
+    border-collapse: collapse;
+    margin: 1.2em 0;
+}
+th, td {
+    border: 1px solid #ddd;
+    padding: 0.3em 0.7em;
+}
+th {
+    background: #0000000d;
+}
 img {
     max-width: 100%;
     height: auto;
@@ -155,6 +173,67 @@ a {
     color: #0c93e4;
     text-decoration: underline;
     text-decoration-skip: ink;
+}
+@page {
+    size: A4;
+    margin: 14mm 15mm 16mm;
+}
+@media print {
+    html, body {
+        background: #fff;
+        color: #222;
+        font-size: 10.5pt;
+        line-height: 1.5;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+    body {
+        padding: 0;
+        margin: 0;
+        max-width: none;
+    }
+    h1, h2, h3, h4, h5, h6 {
+        margin: 1.3em 0 0.6em;
+        color: #111;
+        break-after: avoid;
+    }
+    h1 {
+        margin-top: 0;
+    }
+    h1:after, h2:after {
+        border-bottom-color: #ccc;
+    }
+    blockquote, dl, ol, p, pre, ul {
+        margin: 0.7em 0;
+    }
+    p, li {
+        orphans: 3;
+        widows: 3;
+    }
+    pre, blockquote, table, img, pre.mermaid {
+        break-inside: avoid;
+    }
+    pre>code {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow-x: visible;
+    }
+    table {
+        margin: 0.8em 0;
+    }
+    tr {
+        break-inside: avoid;
+    }
+    img {
+        max-height: 240mm;
+        object-fit: contain;
+    }
+    a {
+        color: #0b6fb0;
+    }
+    #lightbox {
+        display: none !important;
+    }
 }
 .hljs{color:#24292e;background:#fff}.hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_{color:#d73a49}.hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_{color:#6f42c1}.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable{color:#005cc5}.hljs-meta .hljs-string,.hljs-regexp,.hljs-string{color:#032f62}.hljs-built_in,.hljs-symbol{color:#e36209}.hljs-code,.hljs-comment,.hljs-formula{color:#6a737d}.hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag{color:#22863a}.hljs-subst{color:#24292e}.hljs-section{color:#005cc5;font-weight:700}.hljs-bullet{color:#735c0f}.hljs-emphasis{color:#24292e;font-style:italic}.hljs-strong{color:#24292e;font-weight:700}.hljs-addition{color:#22863a;background-color:#f0fff4}.hljs-deletion{color:#b31d28;background-color:#ffeef0}
 `;
