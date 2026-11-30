@@ -68,7 +68,7 @@ export async function record(
   if (muteSpeakers) await $`wpctl set-mute ${sink} 1`.nothrow().quiet();
 
   const mic = new Mic(MAX_SECONDS * BYTES_PER_SECOND, (level) => (waves.target = level));
-  const waves = new WaveScreen(MAX_SECONDS, () => mic.talkSeconds);
+  const waves = new WaveScreen(MAX_SECONDS, () => mic.talkSeconds, await micName());
   waves.start();
   const keys = new Keys();
   // The limit, or the input ending, finishes like Enter.
@@ -120,6 +120,15 @@ export async function record(
   }
 
   return cancelled ? "cancelled" : pieces;
+}
+
+/**
+ * The name of the mic recorded (the default source), from `mic-switch` of the
+ * NixOS config; null for a file, or when it can't tell.
+ */
+async function micName(): Promise<string | null> {
+  if (AUDIO_INPUT) return null;
+  return (await $`mic-switch --current`.nothrow().quiet().text()).trim() || null;
 }
 
 function cancels(key: Key): boolean {

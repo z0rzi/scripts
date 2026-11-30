@@ -1,6 +1,7 @@
 // The recording screen: braille waves that follow the voice, the clock, the
-// key hint and, while text is typed, its input line, drawn in the alternate
-// screen. Also the one line shown while the last pieces are transcribed.
+// mic listened to, the key hint and, while text is typed, its input line, drawn
+// in the alternate screen. Also the one line shown while the last pieces are
+// transcribed.
 
 type RGB = [number, number, number];
 
@@ -23,7 +24,7 @@ const DOTS = [
 /**
  * Draws the waves in the alternate screen, following `target` (0 to 1). The
  * clock shows `talkSeconds()` and turns orange in the last 15 s before
- * `maxSeconds`.
+ * `maxSeconds`. `mic`, when known, is shown at the top left.
  */
 export class WaveScreen {
   target = 0;
@@ -34,7 +35,11 @@ export class WaveScreen {
   private timer: Timer | undefined;
   private size = "";
 
-  constructor(private maxSeconds: number, private talkSeconds: () => number) {}
+  constructor(
+    private maxSeconds: number,
+    private talkSeconds: () => number,
+    private mic: string | null = null,
+  ) {}
 
   start() {
     this.startedAt = performance.now();
@@ -83,7 +88,12 @@ export class WaveScreen {
     const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
     const dot = Math.floor(t * 2) % 2 ? "\x1b[38;2;120;40;40m●" : "\x1b[38;2;235;60;60m●";
     const clockColor = this.maxSeconds - talked < 15 ? "\x1b[38;2;245;160;40m" : "\x1b[39m";
-    out += `\x1b[1;1H\x1b[K\x1b[1;${Math.floor((cols - clock.length - 2) / 2) + 1}H${dot} ${clockColor}${clock}\x1b[0m`;
+    const clockColumn = Math.floor((cols - clock.length - 2) / 2) + 1;
+    out += "\x1b[1;1H\x1b[K";
+    // A fixed mid grey, faint on light and dark themes alike (the theme's grey,
+    // colour 90, is near black on light ones); cut short of the clock.
+    if (this.mic) out += `\x1b[38;2;165;165;165m${fit(this.mic, clockColumn - 2)}\x1b[0m`;
+    out += `\x1b[1;${clockColumn}H${dot} ${clockColor}${clock}\x1b[0m`;
 
     const waveRows = Math.max(1, rows - 3);
     const lines = this.waves(cols, waveRows, t);
@@ -203,6 +213,15 @@ function write(text: string) {
   try {
     process.stdout.write(text);
   } catch {}
+}
+
+/** `text`, cut with an ellipsis to fit in `cols` columns. */
+function fit(text: string, cols: number): string {
+  if (cols < 1) return "";
+  if (Bun.stringWidth(text) <= cols) return text;
+  let cut = text;
+  while (cut && Bun.stringWidth(cut) > cols - 1) cut = Array.from(cut).slice(0, -1).join("");
+  return cut + "…";
 }
 
 /** The column at which `text` starts when centred on a row `cols` wide. */
