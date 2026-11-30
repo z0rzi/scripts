@@ -46,6 +46,16 @@ const MERMAID_PATH = path.join(
   "node_modules/mermaid/dist/mermaid.min.js"
 );
 
+const IMAGE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+};
+
 const markdownFile = path.resolve(process.argv[2]);
 
 const css = `
@@ -108,6 +118,39 @@ pre.mermaid {
     justify-content: center;
     background: transparent;
 }
+img {
+    max-width: 100%;
+    height: auto;
+    cursor: zoom-in;
+}
+a img {
+    cursor: pointer;
+}
+#lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: none;
+    overflow: hidden;
+    background: #000000d9;
+    cursor: zoom-out;
+    touch-action: none;
+}
+#lightbox.open {
+    display: block;
+}
+#lightbox img {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: none;
+    transform-origin: 0 0;
+    cursor: grab;
+    user-select: none;
+}
+#lightbox.dragging, #lightbox.dragging img {
+    cursor: grabbing;
+}
 a {
     color: #0c93e4;
     text-decoration: underline;
@@ -142,6 +185,92 @@ function scrollToFocus() {
       inline: 'center'
     });
 }
+// Lightbox: click an image to open it fitted to the window, scroll to zoom
+// around the cursor, drag to pan, click outside the image or Escape to close.
+function setupLightbox() {
+    const box = document.createElement('div');
+    box.id = 'lightbox';
+    const img = document.createElement('img');
+    img.draggable = false;
+    box.appendChild(img);
+    document.body.appendChild(box);
+
+    let scale = 1, x = 0, y = 0, minScale = 0.1;
+    let drag = null;
+
+    const apply = () => {
+        img.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    };
+    const fit = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        if (!w || !h) return;
+        const vw = window.innerWidth, vh = window.innerHeight;
+        scale = Math.min(1, (vw * 0.95) / w, (vh * 0.95) / h);
+        minScale = scale / 4;
+        x = (vw - w * scale) / 2;
+        y = (vh - h * scale) / 2;
+        apply();
+    };
+    const open = (src) => {
+        img.onload = fit;
+        img.src = src;
+        box.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        if (img.complete) fit();
+    };
+    const close = () => {
+        box.classList.remove('open', 'dragging');
+        document.body.style.overflow = '';
+        drag = null;
+    };
+
+    document.addEventListener('click', (e) => {
+        const target = e.target;
+        if (!(target instanceof HTMLImageElement) || box.contains(target)) return;
+        if (target.closest('a')) return; // linked images keep following their link
+        e.preventDefault();
+        open(target.currentSrc || target.src);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && box.classList.contains('open')) close();
+    });
+    box.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const next = Math.min(40, Math.max(minScale, scale * Math.exp(-e.deltaY * 0.0015)));
+        const k = next / scale;
+        x = e.clientX - (e.clientX - x) * k;
+        y = e.clientY - (e.clientY - y) * k;
+        scale = next;
+        apply();
+    }, { passive: false });
+    box.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        drag = { startX: e.clientX, startY: e.clientY, x, y, moved: false, onImage: e.target === img };
+        box.setPointerCapture(e.pointerId);
+    });
+    box.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        box.classList.add('dragging');
+        x = drag.x + dx;
+        y = drag.y + dy;
+        apply();
+    });
+    box.addEventListener('pointerup', () => {
+        if (!drag) return;
+        const clickedOutside = !drag.moved && !drag.onImage;
+        drag = null;
+        box.classList.remove('dragging');
+        if (clickedOutside) close();
+    });
+    box.addEventListener('pointercancel', () => {
+        drag = null;
+        box.classList.remove('dragging');
+    });
+}
+document.addEventListener('DOMContentLoaded', setupLightbox);
 setInterval(() => {
     testReload();
 }, 500);
@@ -171,19 +300,22 @@ const serv = http.createServer(function (
   } else if (url === "/mermaid.min.js") {
     res.setHeader("content-type", "application/javascript");
     fs.createReadStream(MERMAID_PATH).pipe(res);
-  } else if (/.png$/.test(url)) {
-    let assetPath = url;
+  } else if (IMAGE_TYPES[path.extname(url.split("?")[0]).toLowerCase()]) {
+    // absolute path first, then relative to the markdown file
+    let assetPath = decodeURIComponent(url.split("?")[0]);
     if (!fs.existsSync(assetPath)) {
       assetPath = path.join(path.dirname(markdownFile), assetPath);
     }
     if (!fs.existsSync(assetPath)) {
+      res.statusCode = 404;
+      res.end();
       return;
     }
-    // absolute path
-    let file: null | fs.ReadStream = null;
-    file = fs.createReadStream(assetPath);
-    res.setHeader("content-type", "image/png");
-    file.pipe(res);
+    res.setHeader(
+      "content-type",
+      IMAGE_TYPES[path.extname(assetPath).toLowerCase()]
+    );
+    fs.createReadStream(assetPath).pipe(res);
   } else {
     res.setHeader("content-type", "text/html");
     res.end(`
