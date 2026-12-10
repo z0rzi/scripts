@@ -438,7 +438,9 @@ setInterval(() => {
 }, 100);
 
 console.log(`🚀 Server started on http://localhost:${port}`);
-await $`xdg-open http://localhost:${port}`;
+// Best effort: with no browser reachable (SSH, TTY, no display) the server keeps running.
+const opened = await $`xdg-open http://localhost:${port}`.quiet().nothrow();
+if (opened.exitCode !== 0) console.log("Could not open a browser, open the URL yourself.");
 
 /** Listens on `startPort`, falling back to the next ports when they are taken. */
 async function listen(server: http.Server, startPort: number, tries = 20) {
