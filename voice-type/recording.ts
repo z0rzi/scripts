@@ -5,6 +5,7 @@
 
 import { $ } from "bun";
 import fs from "fs";
+import { bluetoothAddress, playingPlayers, resumeMedia } from "./headset.ts";
 import { CLOSED, CTRL_C, ENTER, ESCAPE, type Key, Keys } from "./keys.ts";
 import { PLACEHOLDER } from "./pieces.ts";
 import { pickPath } from "./picker.ts";
@@ -48,8 +49,9 @@ const INSERTIONS: Record<string, Insertion> = {
 export type RecordedPiece = { audio: string } | { inserted: string };
 
 /**
- * Records the mic with the speakers muted, drawing waves in this terminal,
- * until Enter or the talk-time limit; "cancelled" on Escape, Ctrl+C, the window
+ * Records the mic with the speakers muted (with a Bluetooth headset's mic, the
+ * media WirePlumber pauses is resumed after: headset.ts), drawing waves in this
+ * terminal, until Enter or the talk-time limit; "cancelled" on Escape, Ctrl+C, the window
  * closing, SIGTERM or SIGINT, in `place`. Audio piece n goes to `piecePath(n)`;
  * `onAudio` gets each one as soon as it ends, and the caller then owns it,
  * cancelled or not. Pieces too short to send are not written. `onCancel` is
@@ -63,7 +65,12 @@ export async function record(
 ): Promise<RecordedPiece[] | "cancelled"> {
   // Muted so the mic doesn't pick up the speakers; nothing to do for a file.
   const sink = "@DEFAULT_AUDIO_SINK@";
-  const muteSpeakers = !AUDIO_INPUT;
+  // Nor for the output of the headset whose mic is recorded: the mic doesn't hear
+  // it, and opening the mic replaces that sink, so the unmute would miss it.
+  const [headset, outputAddress, players] = AUDIO_INPUT
+    ? [null, null, []]
+    : await Promise.all([bluetoothAddress("source"), bluetoothAddress("sink"), playingPlayers()]);
+  const muteSpeakers = !AUDIO_INPUT && (!headset || headset !== outputAddress);
   const wasMuted = muteSpeakers && (await $`wpctl get-volume ${sink}`.nothrow().text()).includes("MUTED");
   if (muteSpeakers) await $`wpctl set-mute ${sink} 1`.nothrow().quiet();
 
@@ -114,6 +121,7 @@ export async function record(
     // Also when something threw: the terminal and the speakers are given back.
     const errors = await mic.stop();
     if (muteSpeakers && !wasMuted) await $`wpctl set-mute ${sink} 0`.nothrow().quiet();
+    if (headset) await resumeMedia(headset, players);
     await waves.stop(cancelled ? "Cancelled" : null);
     keys.close();
     if (errors) console.error(errors);
