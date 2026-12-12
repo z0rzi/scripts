@@ -25,7 +25,7 @@ function readEnvFile(path: string): Record<string, string> {
 }
 
 // The one place to change the model.
-const MODEL = "gpt-4o-transcribe";
+const MODEL = "gpt-transcribe";
 
 // Before the one retry of a failed request.
 const RETRY_DELAY_MS = 500;

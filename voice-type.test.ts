@@ -232,7 +232,7 @@ test("the transcription request carries the model and the recorded audio", async
   await paneAfterExit();
 
   expect(received).toHaveLength(1);
-  expect(received[0].model).toBe("gpt-4o-transcribe");
+  expect(received[0].model).toBe("gpt-transcribe");
   expect(received[0].authorization).toBe("Bearer test-key");
   // About a second of audio, give or take ffmpeg's start-up and its initial
   // read-ahead; far less than the whole fixture.
@@ -304,7 +304,7 @@ test("file mode prints the transcription of the file", async () => {
   expect(await new Response(run.stdout).text()).toBe(`Transcribing audio file: ${fixture}\nTexte du fichier.\n`);
   expect(await run.exited).toBe(0);
   expect(received).toHaveLength(1);
-  expect(received[0].model).toBe("gpt-4o-transcribe");
+  expect(received[0].model).toBe("gpt-transcribe");
   expect(received[0].audioBytes).toBe(44 + FIXTURE_SECONDS * BYTES_PER_SECOND);
 });
 

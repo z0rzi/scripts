@@ -3,7 +3,7 @@
 // Records the mic in a small floating terminal that draws waves following the
 // voice (Enter stops, Escape or Ctrl+C cancels, `p` inserts a path picked in
 // fzf, `s` a placeholder, space a typed line), transcribes it with OpenAI
-// gpt-4o-transcribe piece by piece while recording, then pastes the text into
+// gpt-transcribe piece by piece while recording, then pastes the text into
 // the focused window. Closing the window or SIGTERM cancels too, and so do
 // they and Ctrl+C while the last pieces are transcribed.
 // Run from a terminal, records there and prints the text (and copies it) instead.
