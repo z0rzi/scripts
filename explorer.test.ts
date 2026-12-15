@@ -730,7 +730,7 @@ describe("explorer in diff mode", () => {
       "right/dir/added.txt": "added\n",
       "right/top.txt": "new\n",
     });
-    const reads = spyOn(fs, "readFileSync");
+    const reads = spyOn(fs, "openSync");
     try {
       const readsInPair = () =>
         reads.mock.calls
@@ -740,6 +740,7 @@ describe("explorer in diff mode", () => {
       await e.press("j", "l"); // dir opened
       expect(e.names()).toEqual(["right", "dir", "added.txt", "changed.txt", "top.txt"]);
       const firstDraw = readsInPair();
+      expect(firstDraw.length).toBeGreaterThan(0);
       expect(new Set(firstDraw).size).toBe(firstDraw.length);
 
       await e.press("j", "j", "k", "k", "k", "j", "j", "j", "shift+g", "k");
@@ -764,7 +765,7 @@ describe("explorer in diff mode", () => {
     await e.press("j", "l", "l"); // dir and dir/sub opened
     expect(e.names()).toEqual(["right", "dir", "sub", "changed.txt"]);
     fs.writeFileSync(path.join(right, "dir/later.txt"), "two\n");
-    const reads = spyOn(fs, "readFileSync");
+    const reads = spyOn(fs, "openSync");
     try {
       await e.press("shift+r");
 
@@ -1071,6 +1072,37 @@ describe("explorer in diff mode", () => {
     expect(e.names()).toEqual(["right", "binary.bin", "locked.txt"]);
   });
 
+  test("compares files too long to be read in one go like any other", () => {
+    // Characters of three bytes, shifted by the whitespace: they are cut at
+    // different places on the two sides.
+    const line = "€".repeat(99);
+    const unix = (line + "\n").repeat(10_000);
+    const spaced = " " + (line + " \r\n").repeat(10_000);
+    const { left, right } = makePair({
+      "left/reindented.txt": unix,
+      "right/reindented.txt": spaced,
+      "left/end-changed.txt": unix + "a",
+      "right/end-changed.txt": spaced + "b",
+      "left/longer.txt": unix,
+      "right/longer.txt": unix + "more",
+    });
+    for (const [side, text] of [[left, unix], [right, spaced]] as const) {
+      fs.writeFileSync(
+        path.join(side, "cut-character.bin"),
+        Buffer.concat([Buffer.from(text), Buffer.from([0xe2, 0x82])])
+      );
+    }
+
+    const e = driveExplorer(right, { diff: { left, right } });
+
+    expect(e.names()).toEqual([
+      "right",
+      "cut-character.bin",
+      "end-changed.txt",
+      "longer.txt",
+    ]);
+  });
+
   test("the same directories outside diff mode show every file", () => {
     const pair = makeTree({
       "left/same.txt": "one\n",
@@ -1085,7 +1117,7 @@ describe("explorer in diff mode", () => {
 
   test("outside diff mode, only dotfiles are hidden, and no file content is read", async () => {
     const root = makeTree({ "dir/a.txt": "a", ".hidden": "h", "b.txt": "b" });
-    const reads = spyOn(fs, "readFileSync");
+    const reads = spyOn(fs, "openSync");
     try {
       const e = driveExplorer(root);
       await e.press("j", "l", "j", "k", "k");

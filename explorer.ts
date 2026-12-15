@@ -84,26 +84,26 @@ class Comparison {
   }
 
   /**
-   * Reads both files once. One that cannot be read, or that is not UTF-8
-   * text and not the same bytes as the other, makes them changed.
+   * Opens both files once, and reads them a chunk at a time, no further than
+   * it takes: they may be too large to hold in memory. One that cannot be
+   * read, or that is not UTF-8 text and not the same bytes as the other,
+   * makes them changed.
    */
   compareFiles(ownPath: string, counterpartPath: string): DiffState {
-    let own: Buffer, counterpart: Buffer;
+    let own: number | undefined, counterpart: number | undefined;
     try {
-      own = fs.readFileSync(ownPath);
-      counterpart = fs.readFileSync(counterpartPath);
+      own = fs.openSync(ownPath, "r");
+      counterpart = fs.openSync(counterpartPath, "r");
+      return sameBytes(own, counterpart) ||
+        sameTextIgnoringWhitespace(own, counterpart)
+        ? "identical"
+        : "changed";
     } catch {
       return "changed";
+    } finally {
+      if (own !== undefined) fs.closeSync(own);
+      if (counterpart !== undefined) fs.closeSync(counterpart);
     }
-    if (own.equals(counterpart)) return "identical";
-    const ownText = decodeUtf8(own);
-    const counterpartText = decodeUtf8(counterpart);
-    if (ownText === undefined || counterpartText === undefined) {
-      return "changed";
-    }
-    return withoutWhitespace(ownText) === withoutWhitespace(counterpartText)
-      ? "identical"
-      : "changed";
   }
 }
 
@@ -120,18 +120,66 @@ function relativeInside(dirPath: string, itemPath: string): string | undefined {
   return outside ? undefined : relativePath;
 }
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const CHUNK_SIZE = 1024 * 1024;
 
-function decodeUtf8(bytes: Buffer): string | undefined {
-  try {
-    return utf8.decode(bytes);
-  } catch {
-    return undefined;
+/**
+ * The bytes of an open file, from its start. A chunk is only good until the
+ * next is asked.
+ */
+function* readChunks(fd: number): Generator<Buffer, undefined> {
+  const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
+  let position = 0;
+  while (true) {
+    const length = fs.readSync(fd, buffer, 0, CHUNK_SIZE, position);
+    if (length === 0) return;
+    position += length;
+    yield buffer.subarray(0, length);
   }
 }
 
-function withoutWhitespace(text: string): string {
-  return text.replace(/\s+/g, "");
+/**
+ * The text of an open file without its whitespace, from its start, no chunk
+ * empty. Throws when it reaches bytes that are not UTF-8.
+ */
+function* readTextChunks(fd: number): Generator<string, undefined> {
+  // Streaming, as a character may be cut in two by the end of a chunk
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  for (const bytes of readChunks(fd)) {
+    const text = utf8.decode(bytes, { stream: true }).replace(/\s+/g, "");
+    if (text) yield text;
+  }
+  // Throws when the file ends in the middle of a character
+  utf8.decode();
+}
+
+function sameBytes(fdA: number, fdB: number): boolean {
+  if (fs.fstatSync(fdA).size !== fs.fstatSync(fdB).size) return false;
+  const chunksA = readChunks(fdA);
+  const chunksB = readChunks(fdB);
+  while (true) {
+    const a = chunksA.next().value;
+    const b = chunksB.next().value;
+    if (!a || !b) return a === b;
+    if (!a.equals(b)) return false;
+  }
+}
+
+function sameTextIgnoringWhitespace(fdA: number, fdB: number): boolean {
+  const chunksA = readTextChunks(fdA);
+  const chunksB = readTextChunks(fdB);
+  // What is read and not compared yet: without whitespace, the chunks of the
+  // two files do not line up
+  let a = "";
+  let b = "";
+  while (true) {
+    a ||= chunksA.next().value ?? "";
+    b ||= chunksB.next().value ?? "";
+    if (!a || !b) return a === b;
+    const length = Math.min(a.length, b.length);
+    if (a.slice(0, length) !== b.slice(0, length)) return false;
+    a = a.slice(length);
+    b = b.slice(length);
+  }
 }
 
 /**
