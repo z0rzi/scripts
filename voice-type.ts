@@ -2,16 +2,19 @@
 
 // Records the mic in a small floating terminal that draws waves following the
 // voice (Enter stops, Escape or Ctrl+C cancels, `p` inserts a path picked in
-// fzf, `s` a placeholder, space a typed line), transcribes it with OpenAI
-// gpt-transcribe piece by piece while recording, then pastes the text into
-// the focused window. Closing the window or SIGTERM cancels too, and so do
-// they and Ctrl+C while the last pieces are transcribed.
+// fzf, `s` a placeholder, space a typed line, or nothing when pressed again: a
+// pause), transcribes it with OpenAI gpt-transcribe piece by piece while
+// recording, then pastes the text into the focused window. `i` starts and ends
+// an indication, said or typed about the text ("no, the other directory"): an
+// LLM then applies them before the paste (voice-type/indications.ts). Closing
+// the window or SIGTERM cancels too, and so do they and Ctrl+C while the last
+// pieces are transcribed or the indications applied.
 // Run from a terminal, records there and prints the text (and copies it) instead.
 // With a file argument, only prints the transcription of that file.
 // The prompt holds the vocabulary of the project (voice-type/vocabulary.ts): the
 // directory of the focused tmux pane from the shortcut, else the working one.
 // The parts are in voice-type/. voice-type.test.ts drives it in tmux, through
-// overrides unset in normal use: VOICE_TYPE_TRANSCRIPTION_URL,
+// overrides unset in normal use: VOICE_TYPE_TRANSCRIPTION_URL, VOICE_TYPE_CHAT_URL,
 // VOICE_TYPE_AUDIO_INPUT (a WAV recorded instead of the mic),
 // VOICE_TYPE_MAX_SECONDS and VOICE_TYPE_AUDIO_DIR (instead of /tmp/voice-type).
 
@@ -20,7 +23,8 @@ import fs from "fs";
 import path from "path";
 import { AUDIO_DIR, dictate } from "./voice-type/dictation.ts";
 import { focusedPaneDir } from "./voice-type/project.ts";
-import { OPENAI_API_KEY, SHELL_ENV, transcribeAudio } from "./voice-type/transcription.ts";
+import { SHELL_ENV } from "./voice-type/secrets.ts";
+import { OPENAI_API_KEY, transcribeAudio } from "./voice-type/transcription.ts";
 import { transcriptionPrompt, vocabulary } from "./voice-type/vocabulary.ts";
 
 /** What `voice-type.ts --record` leaves for the shortcut's run; no file when cancelled. */

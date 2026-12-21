@@ -13,6 +13,9 @@ const WAVES: { color: RGB; cycles: number; speed: number; amp: number; breath: n
   { color: [66, 133, 244], cycles: 1.6, speed: 2.1, amp: 1.0, breath: 0.8 },
 ];
 
+/** The clock's orange, to stand out from the dim hints. */
+const INDICATION_STYLE = "\x1b[38;2;245;160;40m";
+
 /** Braille dot bits by [row][column] in a 2x4 cell. */
 const DOTS = [
   [0x01, 0x08],
@@ -30,6 +33,8 @@ export class WaveScreen {
   target = 0;
   /** The line being typed, shown on the bottom row; null while recording. */
   typedLine: string | null = null;
+  /** Whether an indication is being given: the hint says so. */
+  indication = false;
   private level = 0;
   private startedAt = 0;
   private timer: Timer | undefined;
@@ -100,11 +105,13 @@ export class WaveScreen {
     lines.forEach((line, i) => (out += `\x1b[${i + 2};1H${line}\x1b[0m\x1b[K`));
 
     if (this.typedLine === null) {
-      out += `\x1b[${rows - 1};1H\x1b[K`;
-      out += this.hint(rows, cols, "⏎ stop · esc cancel · p path · s placeholder · ␣ text");
+      out += this.hint(rows - 1, cols, "⏎ stop · esc cancel · ␣ pause/text");
+      out += this.indication
+        ? this.hint(rows, cols, "● indication, not in the text · i end", INDICATION_STYLE)
+        : this.hint(rows, cols, "p path · s placeholder · i indication");
     } else {
       // The row above the input line is free: the waves stop short of it.
-      out += this.hint(rows - 1, cols, "⏎ insert · esc drop");
+      out += this.hint(rows - 1, cols, this.typedLine ? "⏎ insert · esc drop" : "␣ resume · ⏎ insert · esc drop");
       // The end of the text when it is too long, then a block cursor.
       let shown = this.typedLine;
       while (Bun.stringWidth(shown) > cols - 3) shown = Array.from(shown).slice(1).join("");
@@ -113,8 +120,8 @@ export class WaveScreen {
     write(out + "\x1b[?2026l");
   }
 
-  private hint(row: number, cols: number, hint: string): string {
-    return `\x1b[${row};1H\x1b[K\x1b[${row};${centred(hint, cols)}H\x1b[2m${hint}\x1b[0m`;
+  private hint(row: number, cols: number, hint: string, style = "\x1b[2m"): string {
+    return `\x1b[${row};1H\x1b[K\x1b[${row};${centred(hint, cols)}H${style}${hint}\x1b[0m`;
   }
 
   /** One string per terminal row, with truecolor escapes. */

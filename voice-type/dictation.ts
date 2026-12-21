@@ -1,10 +1,13 @@
 // A dictation: the recording in pieces, each audio piece transcribed as soon as
-// it ends, with the previous piece's text in its prompt, then the pieces joined.
+// it ends, with the previous piece's text in its prompt, then the pieces joined
+// and the indications among them applied by an AI.
 
+import { $ } from "bun";
 import fs from "fs";
 import path from "path";
+import { applyIndications } from "./indications.ts";
 import { CLOSED, catchClosing } from "./keys.ts";
-import { joinPieces, type Piece } from "./pieces.ts";
+import { joinPieces } from "./pieces.ts";
 import { record } from "./recording.ts";
 import { transcribeAudio } from "./transcription.ts";
 import { transcriptionPrompt, vocabulary } from "./vocabulary.ts";
@@ -18,10 +21,11 @@ export const AUDIO_DIR = process.env.VOICE_TYPE_AUDIO_DIR || "/tmp/voice-type";
  * `projectDir`, also the picker's root; `floating` when in the shortcut's
  * floating window. Resolves to null when cancelled: during the recording, or
  * by the window closing, SIGTERM or Ctrl+C while the last pieces are
- * transcribed; the requests still running are then aborted, nothing more is
- * sent and the audio pieces are deleted. Throws when nothing was recorded or
+ * transcribed or the indications applied; the requests still running are then
+ * aborted, nothing more is sent and the audio pieces are deleted. Throws when nothing was recorded or
  * a piece failed twice; the audio pieces are then left in AUDIO_DIR, and
- * deleted otherwise.
+ * deleted otherwise. When applying the indications fails, notifies and gives
+ * the text with them still in it, between their tags.
  */
 export async function dictate(projectDir: string, { floating = false } = {}): Promise<string | null> {
   const terms = vocabulary(projectDir);
@@ -65,18 +69,32 @@ export async function dictate(projectDir: string, { floating = false } = {}): Pr
   // The recording caught them until it ended; no signal is handled in between,
   // as nothing but promise callbacks ran since.
   const closing = catchClosing();
-  let pieces: Piece[] | typeof CLOSED;
+  /** The joined text once its indications, if any, are applied. */
+  const finish = async ({ text, hasIndications }: ReturnType<typeof joinPieces>) => {
+    if (!hasIndications) return text;
+    const applied = applyIndications(text, terms, abort.signal);
+    try {
+      return await showWhile("Applying the indications…", Promise.race([applied, closing.closed]));
+    } catch (err) {
+      await $`notify-send "Voice typing: indications not applied" ${String(err)}`.nothrow().quiet();
+      return text;
+    }
+  };
+  let text: string | typeof CLOSED;
   try {
     const transcribed = Promise.all(
-      recorded.map(async (piece) => ("audio" in piece ? { said: await texts.get(piece.audio)! } : piece)),
+      recorded.map(async (piece) =>
+        "audio" in piece ? { said: await texts.get(piece.audio)!, indication: piece.indication } : piece,
+      ),
     );
-    pieces = await showWhile("Transcribing…", Promise.race([transcribed, closing.closed]));
+    const pieces = await showWhile("Transcribing…", Promise.race([transcribed, closing.closed]));
+    text = pieces === CLOSED ? CLOSED : await finish(joinPieces(pieces, terms));
   } catch (err) {
     throw new Error(`${err instanceof Error ? err.message : err} (audio kept in ${AUDIO_DIR}/)`);
   } finally {
     closing.stop();
   }
-  if (pieces === CLOSED) return cancel();
+  if (text === CLOSED) return cancel();
   deletePieces();
-  return joinPieces(pieces, terms);
+  return text;
 }

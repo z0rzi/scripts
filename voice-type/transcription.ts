@@ -1,28 +1,12 @@
 // Speech to text through OpenAI's transcription endpoint.
 
-import fs from "fs";
-
-// sops-decrypted shell secrets (nixos-config's modules/shared/secrets.nix).
-// Read here because a global shortcut doesn't run through an interactive shell.
-export const SHELL_ENV = "/run/secrets/shell-env";
+import { secret } from "./secrets.ts";
 
 // Tests point this at a fake server.
 const TRANSCRIPTION_URL =
   process.env.VOICE_TYPE_TRANSCRIPTION_URL || "https://api.openai.com/v1/audio/transcriptions";
 
-/** Undefined when it is neither in the environment nor in SHELL_ENV. */
-export const OPENAI_API_KEY: string | undefined =
-  process.env.OPENAI_API_KEY ?? readEnvFile(SHELL_ENV).OPENAI_API_KEY;
-
-function readEnvFile(path: string): Record<string, string> {
-  if (!fs.existsSync(path)) return {};
-  const vars: Record<string, string> = {};
-  for (const line of fs.readFileSync(path, "utf8").split("\n")) {
-    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (match) vars[match[1]] = match[2].replace(/^(['"])(.*)\1$/, "$2");
-  }
-  return vars;
-}
+export const OPENAI_API_KEY = secret("OPENAI_API_KEY");
 
 // The one place to change the model.
 const MODEL = "gpt-transcribe";

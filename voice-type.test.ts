@@ -1,7 +1,8 @@
 // End-to-end tests of voice-type: the script runs in terminal mode in a pane of
 // a tmux server of its own, records a generated WAV (read in real time) instead
 // of the mic, and sends it to a fake OpenAI server in this process that records
-// each request and answers canned text or an error. Keys are sent to the pane
+// each request and answers canned text or an error; the same server stands in for
+// OpenRouter, which applies the indications. Keys are sent to the pane
 // and the pane is read back.
 //
 // wl-copy and notify-send are replaced by fakes on PATH, so the tests leave the
@@ -45,6 +46,10 @@ let received: Received[] = [];
 type Reply = { text: string } | { status: number };
 /** One per request, in order; the last one answers every request after it. */
 let replies: Reply[] = [{ text: "" }];
+type Message = { role: string; content: string };
+/** What the AI round sent to the fake OpenRouter, and what it answers: one per request, as `replies`. */
+let chats: { model: string; messages: Message[]; authorization: string | null }[] = [];
+let chatReplies: Reply[] = [{ text: "" }];
 /** How long the fake server takes to answer, once it has received a request. */
 let replyDelayMs = 0;
 // The script's audio pieces go here instead of /tmp/voice-type/.
@@ -111,6 +116,8 @@ function fakeWorld() {
     HOME: home,
     OPENAI_API_KEY: "test-key",
     VOICE_TYPE_TRANSCRIPTION_URL: `http://127.0.0.1:${server.port}/v1/audio/transcriptions`,
+    OPENROUTER_API_KEY: "test-chat-key",
+    VOICE_TYPE_CHAT_URL: `http://127.0.0.1:${server.port}/v1/chat/completions`,
     VOICE_TYPE_AUDIO_DIR: audioDir,
     // The picker's look, whatever the user's fzf options.
     FZF_DEFAULT_OPTS: "--layout=reverse",
@@ -175,6 +182,13 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
+      if (new URL(req.url).pathname === "/v1/chat/completions") {
+        chats.push({ ...(await req.json()), authorization: req.headers.get("authorization") });
+        const reply = chatReplies.length > 1 ? chatReplies.shift()! : chatReplies[0];
+        await Bun.sleep(replyDelayMs);
+        if ("status" in reply) return new Response("fake failure", { status: reply.status });
+        return Response.json({ choices: [{ message: { content: reply.text }, finish_reason: "stop" }] });
+      }
       const form = await req.formData();
       const file = form.get("file") as File;
       received.push({
@@ -199,6 +213,7 @@ beforeEach(() => {
 afterEach(() => {
   if (tmux.length) Bun.spawnSync([...tmux, "kill-server"]);
   received = [];
+  chats = [];
   replyDelayMs = 0;
   rmSync(copied, { force: true });
   rmSync(notified, { force: true });
@@ -546,7 +561,8 @@ test("a piece failing twice aborts: nothing printed nor copied, a notification, 
 
 test("the hint line shows the keys", async () => {
   await startRecording();
-  expect(capture()).toContain("⏎ stop · esc cancel · p path · s placeholder · ␣ text");
+  expect(capture()).toContain("⏎ stop · esc cancel · ␣ pause/text");
+  expect(capture()).toContain("p path · s placeholder · i indication");
   sendKeys("Escape");
   await paneAfterExit();
 });
@@ -608,6 +624,99 @@ test("Enter on an empty typing line inserts nothing and leaves no double space",
   expect(received).toHaveLength(2);
 });
 
+test("space twice pauses the recording and resumes it, inserting nothing", async () => {
+  replies = [{ text: "Passe à la version." }, { text: "Et relance." }];
+  await startRecording();
+  await Bun.sleep(1000);
+  sendKeys("Space");
+  await until(() => capture().includes("␣ resume · ⏎ insert · esc drop"), "the empty typing line");
+
+  sendKeys("Space");
+  await backToRecording();
+  await Bun.sleep(1000);
+  sendKeys("Enter");
+
+  expect(await paneAfterExit()).toContain("Passe à la version. Et relance.\n");
+  expect(received).toHaveLength(2);
+});
+
+test("space resumes too once the typed text is erased", async () => {
+  replies = [{ text: "Passe à la version." }, { text: "Et relance." }];
+  const pane = await dictate("talk", "Space", "v", "BSpace", "Space", "talk");
+  expect(pane).toContain("Passe à la version. Et relance.\n");
+});
+
+test("what is said between two i goes to the AI between info tags, and its answer is the text", async () => {
+  writeVocab(join(home, ".voice-vocab"), "courbo\n");
+  replies = [{ text: "Update the application directory." }, { text: "Ah no, the algorithms directory." }, { text: "And then restart." }];
+  chatReplies = [{ text: "Update the algorithms directory. And then restart." }];
+  const pane = await dictate("talk", "i", "talk", "i", "talk");
+  expect(pane).toContain("Update the algorithms directory. And then restart.\n");
+  expect(pane).not.toContain("info>");
+  expect(pane).toContain("[exit 0]");
+  expect(chats).toHaveLength(1);
+  expect(chats[0].authorization).toBe("Bearer test-chat-key");
+  expect(chats[0].messages[0].content).toContain("courbo");
+  expect(chats[0].messages[1]).toEqual({
+    role: "user",
+    content: "Update the application directory. <info>Ah no, the algorithms directory.</info> And then restart.",
+  });
+  expect(audioPieces()).toEqual([]);
+});
+
+test("a text without indications does not go through the AI, nor does an empty indication", async () => {
+  replies = [{ text: "Regarde le fichier." }, { text: "Merci." }];
+  const pane = await dictate("talk", "i", "i", "talk");
+  expect(pane).toContain("Regarde le fichier. Merci.\n");
+  expect(chats).toHaveLength(0);
+});
+
+test("an indication can be typed, and Enter ends it with the recording", async () => {
+  replies = [{ text: "Bonjour Matthieu." }];
+  chatReplies = [{ text: "Bonjour Mathieu." }];
+  const pane = await dictate("talk", "i", "Space", "un seul t", "Enter");
+  expect(pane).toContain("Bonjour Mathieu.\n");
+  expect(chats[0].messages[1].content).toBe("Bonjour Matthieu. <info>un seul t</info>");
+});
+
+test("the hint line says when an indication is being given", async () => {
+  await startRecording();
+  sendKeys("i");
+  await until(() => capture().includes("indication, not in the text · i end"), "the indication hint");
+  sendKeys("i");
+  await until(() => capture().includes("p path · s placeholder · i indication"), "the recording hint");
+  sendKeys("Escape");
+  await paneAfterExit();
+});
+
+test("when the AI fails twice, the text comes out with its indications, and a notification", async () => {
+  replies = [{ text: "Bonjour Matthieu." }, { text: "Un seul T." }];
+  chatReplies = [{ status: 500 }];
+  const pane = await dictate("talk", "i", "talk");
+  expect(pane).toContain("Bonjour Matthieu. <info>Un seul T.</info>\n");
+  expect(pane).toContain("[exit 0]");
+  expect(chats).toHaveLength(2);
+  expect(readFileSync(notified, "utf8")).toStartWith("Voice typing: indications not applied");
+});
+
+test("Ctrl+C while the indications are applied cancels: nothing printed nor notified, no piece left", async () => {
+  replies = [{ text: "Bonjour Matthieu." }];
+  chatReplies = [{ text: "Bonjour Mathieu." }];
+  replyDelayMs = 2000;
+  await startRecording();
+  await Bun.sleep(1000);
+  for (const key of ["i", "Space", "un seul t", "Enter", "Enter"]) sendKeys(key);
+  await until(() => capture().includes("Applying the indications…"), "the AI round's screen");
+
+  sendKeys("C-c");
+
+  const pane = await paneAfterExit();
+  expect(pane.trim()).toBe("[exit 0]");
+  expect(existsSync(copied)).toBe(false);
+  expect(existsSync(notified)).toBe(false);
+  expect(audioPieces()).toEqual([]);
+});
+
 test("letters typed in the line are text, not keys", async () => {
   replies = [{ text: "Regarde." }, { text: "Et dis-moi." }];
   const pane = await dictate("talk", "Space", "s p x", "Enter", "talk");
@@ -626,7 +735,7 @@ test("the hint line shows the typing keys while typing, and the recording keys a
   expect(capture()).not.toContain("esc cancel");
 
   sendKeys("Enter");
-  await until(() => capture().includes("⏎ stop · esc cancel · p path · s placeholder · ␣ text"), "the recording hint");
+  await until(() => capture().includes("⏎ stop · esc cancel · ␣ pause/text"), "the recording hint");
   expect(capture()).not.toContain("esc drop");
   sendKeys("Escape");
   await paneAfterExit();

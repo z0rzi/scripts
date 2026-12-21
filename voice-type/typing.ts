@@ -10,8 +10,9 @@ const BACKSPACES = ["\x7f", "\b"];
 /**
  * A line typed on the bottom row: printable characters append, Backspace
  * deletes the last one, Enter gives the text (null when empty), Escape drops
- * it. Ctrl+C and the window closing cancel the whole recording, as they do
- * while recording. Other control characters are ignored.
+ * it. Space on an empty line gives null too, so that pressing it twice pauses
+ * the recording and resumes it. Ctrl+C and the window closing cancel the whole
+ * recording, as they do while recording. Other control characters are ignored.
  */
 export async function typeLine(keys: Keys, waves: WaveScreen): Promise<Inserted> {
   let text = "";
@@ -21,6 +22,7 @@ export async function typeLine(keys: Keys, waves: WaveScreen): Promise<Inserted>
       const key = await keys.next();
       if (key === CLOSED || key === CTRL_C) return CLOSED;
       if (key === ENTER) return text || null;
+      if (key === " " && !text) return null;
       if (key === ESCAPE) return null;
       if (BACKSPACES.includes(key)) text = Array.from(text).slice(0, -1).join("");
       else if (!/\p{Cc}/u.test(key)) text += key;

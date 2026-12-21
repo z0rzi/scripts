@@ -1,7 +1,9 @@
 // Records the mic in pieces while the waves follow the voice: Enter stops,
 // Escape or Ctrl+C cancels, an insertion key (INSERTIONS: p a path, s the
 // placeholder, space a typed line) pauses the mic, adds its piece and resumes
-// into a new audio piece. Other keys are ignored.
+// into a new audio piece. INDICATION_KEY starts an indication, something said
+// about the text rather than in it, and ends it: the pieces in between, spoken
+// or inserted, are marked. Other keys are ignored.
 
 import { $ } from "bun";
 import fs from "fs";
@@ -45,8 +47,10 @@ const INSERTIONS: Record<string, Insertion> = {
   " ": typeLine,
 };
 
-/** A piece of the recording: an audio file, or what a key inserted. */
-export type RecordedPiece = { audio: string } | { inserted: string };
+const INDICATION_KEY = "i";
+
+/** A piece of the recording: an audio file, or what a key inserted; `indication` when about the text. */
+export type RecordedPiece = ({ audio: string } | { inserted: string }) & { indication: boolean };
 
 /**
  * Records the mic with the speakers muted (with a Bluetooth headset's mic, the
@@ -82,6 +86,7 @@ export async function record(
   const ended = mic.ended.then(() => ENTER);
   const pieces: RecordedPiece[] = [];
   let cancelled = false;
+  let indication = false;
 
   try {
     for (let n = 1; ; n++) {
@@ -91,7 +96,7 @@ export async function record(
       do {
         key = await Promise.race([keys.next(), ended]);
         insertion = typeof key === "string" && Object.hasOwn(INSERTIONS, key) ? INSERTIONS[key] : undefined;
-      } while (!insertion && key !== ENTER && !cancels(key));
+      } while (!insertion && key !== INDICATION_KEY && key !== ENTER && !cancels(key));
       const audio = mic.pause();
       // The mic is paused: the waves calm down instead of freezing.
       waves.target = 0;
@@ -103,8 +108,13 @@ export async function record(
       if (audio.length >= MIN_PIECE_BYTES) {
         const wavPath = piecePath(n);
         writeWav(wavPath, audio);
-        pieces.push({ audio: wavPath });
+        pieces.push({ audio: wavPath, indication });
         onAudio(wavPath);
+      }
+      if (key === INDICATION_KEY) {
+        indication = !indication;
+        waves.indication = indication;
+        continue;
       }
       if (!insertion) break;
 
@@ -113,7 +123,7 @@ export async function record(
         cancelled = true;
         break;
       }
-      if (inserted) pieces.push({ inserted });
+      if (inserted) pieces.push({ inserted, indication });
       if (mic.hasEnded) break;
     }
   } finally {
